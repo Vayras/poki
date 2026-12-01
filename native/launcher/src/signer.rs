@@ -331,8 +331,8 @@ fn installed_entries(list: &[plist::Value]) -> Vec<Value> {
 }
 
 /// Takes the signing key Poki Setup left in the container (Documents/PokiSetup/signing-identity.json),
-/// keeps it in the Keychain and deletes the file, so the phone and the computer share one
-/// certificate (a free team allows one).
+/// keeps it in the Keychain and unconditionally deletes the plaintext file (even on parse/import error)
+/// so the signing private key is never left exposed in Finder-accessible Documents/.
 async fn import_identity(request: &Value) -> Out {
     let path = PathBuf::from(str_of(request, "path")?);
     let text = match std::fs::read_to_string(&path) {
@@ -340,6 +340,9 @@ async fn import_identity(request: &Value) -> Out {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(json!({"imported": false})),
         Err(e) => return Err(e.into()),
     };
+    // Remove the plaintext handoff file immediately after reading into memory so any subsequent
+    // validation or keychain failure never leaves the private key on disk.
+    let _ = std::fs::remove_file(&path);
     let v: Value = serde_json::from_str(&text).map_err(|e| fail(format!("signing-identity.json: {e}"), "config"))?;
     if v["schema"].as_str() != Some("poki.signing-identity/1") {
         return Err(fail("signing-identity.json has an unknown schema", "config"));
@@ -351,7 +354,6 @@ async fn import_identity(request: &Value) -> Out {
     if s.account.team_id.is_none() {
         s.choose_team(&team)?;
     }
-    std::fs::remove_file(&path)?;
     Ok(json!({"imported": true, "team_id": team, "apple_id": v["apple_id"]}))
 }
 

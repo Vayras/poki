@@ -28,7 +28,13 @@ struct VoiceView: View {
                             Text(CodexAccount.accessToken == nil ? AppLocalization.text("Sign In Again") : "ChatGPT")
                                 .foregroundStyle(Color.secondary)
                         } else {
-                            Text(voice.canTalkLive ? (VoiceDirect.account == .openai ? AppLocalization.text(LocalizedStringResource("OpenAI key")) : VoiceDirect.account?.name ?? AppLocalization.text(LocalizedStringResource("Voice bridge"))) : AppLocalization.text(LocalizedStringResource("Not Available")))
+                            let label: String = switch VoiceDirect.account {
+                            case .openai: AppLocalization.text(LocalizedStringResource("OpenAI key"))
+                            case .gemini: AppLocalization.text(LocalizedStringResource("Gemini key"))
+                            case .custom: VoiceDirect.account?.name ?? AppLocalization.text(LocalizedStringResource("Voice bridge"))
+                            case nil: AppLocalization.text(LocalizedStringResource("Voice bridge"))
+                            }
+                            Text(voice.canTalkLive ? label : AppLocalization.text(LocalizedStringResource("Not Available")))
                                 .foregroundStyle(voice.canTalkLive ? Color.secondary : Color.orange)
                         }
                     } label: {
@@ -44,7 +50,7 @@ struct VoiceView: View {
                         else if voice.canTalkLive {
                             Text("In the chat, the waveform button starts a live conversation: Poki listens, acts and answers out loud, also while you are in another app. It ends by itself 8 seconds after an answer if nobody speaks. Tap End to stop sooner. The microphone in the message field only dictates.")
                         } else {
-                            Text("A live conversation uses OpenAI’s Realtime voice, which needs an OpenAI API key in Settings › Models. Dictation in the message field works with every model.")
+                            Text("A live conversation uses OpenAI’s Realtime voice or Google’s Gemini Live API, which needs an OpenAI or Gemini API key in Settings › Models. Dictation in the message field works with every model.")
                         }
                     }
                     .settingsFooter()

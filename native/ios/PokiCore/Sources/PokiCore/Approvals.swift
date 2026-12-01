@@ -9,8 +9,26 @@ public struct SensitivityRules: Sendable, Equatable {
     public var payments: [String] = ["pay", "payment", "buy", "purchase", "subscribe", "checkout", "place order", "transfer", "send money", "confirm payment", "apple pay", "支付", "付款", "购买", "订阅", "转账", "确认支付", "下单", "購買", "訂閱", "轉賬", "轉帳", "確認支付", "下單"]
     public var deletions: [String] = ["delete", "remove", "erase", "reset", "delete all", "删除", "移除", "抹掉", "清空", "还原", "刪除", "還原"]
     public var sending: [String] = ["send", "post", "reply", "发送", "回复", "发布", "發送", "回覆", "發布"]
-    /// Apps where every input needs approval (banking, wallets).
-    public var guardedApps: [String] = ["com.apple.Passbook"]
+    /// Apps where every input needs explicit owner approval (wallets, password managers, banking & payments).
+    public var guardedApps: [String] = [
+        "com.apple.Passbook",
+        "com.apple.Passwords",
+        "com.1password.1password",
+        "com.agilebits.onepassword-ios",
+        "com.8bit.bitwarden",
+        "com.yourcompany.PPClient",
+        "net.kortina.labs.Venmo",
+        "com.squareup.cash",
+        "com.alipay.iphoneclient",
+        "com.revolut.revolut",
+        "com.transferwise.Transferwise",
+        "com.vilcsak.bitcoin2",
+        "com.chase",
+        "com.bofa.BofA",
+        "com.google.android.apps.nbu.paisa.user",
+        "com.phonepe.PhonePeApp",
+        "com.one97.paytm",
+    ]
     /// Words that place a call wherever they are tapped.
     public var calling: [String] = ["call", "拨打", "呼叫", "撥打"]
     /// Apps where tapping anything can place a call (a contact in Favorites or Recents rings it). FaceTime is

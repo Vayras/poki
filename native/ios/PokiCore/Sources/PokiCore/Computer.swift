@@ -507,16 +507,34 @@ final class Computer: @unchecked Sendable {
         if pictureOnly { heading = "elements (\(shown.count), read from the picture because the element tree did not come in time; a number taps the text's centre):" }
         if !collapsed.isEmpty, !full { heading += "  ([collapsed] = one element whose parts are not in the tree; full=true adds the text read from the picture inside it, or tap a point on the screenshot)" }
 
+        /// Text-heavy native Apple apps whose accessibility tree is complete enough that uploading
+        /// a JPEG screenshot on every routine step adds latency and vision tokens with little gain.
+        /// Passing `full: true` still includes the screenshot.
+        let textFirstBundleIDs: Set<String> = [
+            "com.apple.Preferences",
+            "com.apple.mobilenotes",
+            "com.apple.MobileSMS",
+            "com.apple.mobilemail",
+            "com.apple.reminders",
+            "com.apple.MobileAddressBook",
+            "com.apple.mobilecal",
+            "com.apple.calculator",
+        ]
+        let skipRedundantPicture = config.skipTextAppScreenshots() && !full && !pictureOnly && collapsed.isEmpty && !shown.isEmpty
+            && reading.foreground?.bundleID.map { textFirstBundleIDs.contains($0) } == true
+
         var jpeg: Data?
         let width = Self.pictureWidth(size)
-        if let png = reading.png {
-            do { jpeg = try host.jpeg(fromPNG: png, width: width, quality: 0.6) }
-            catch { notes.append("screenshot not encoded: \(error)") }
-        } else if let old = lastPNG, let at = lastPNGAt, now() - at < 120, let stale = try? host.jpeg(fromPNG: old, width: width, quality: 0.6) {
-            // No picture from the runner or the host (a restart under load): the picture of the read
-            // before, marked with its age, is better than none (gym: three calls blind for 32 s).
-            jpeg = stale
-            notes.append("the screenshot is the one of the read before, \(Int((now() - at).rounded())) s old (no newer one came); the elements, when read, are current")
+        if !skipRedundantPicture {
+            if let png = reading.png {
+                do { jpeg = try host.jpeg(fromPNG: png, width: width, quality: 0.48) }
+                catch { notes.append("screenshot not encoded: \(error)") }
+            } else if let old = lastPNG, let at = lastPNGAt, now() - at < 120, let stale = try? host.jpeg(fromPNG: old, width: width, quality: 0.48) {
+                // No picture from the runner or the host (a restart under load): the picture of the read
+                // before, marked with its age, is better than none (gym: three calls blind for 32 s).
+                jpeg = stale
+                notes.append("the screenshot is the one of the read before, \(Int((now() - at).rounded())) s old (no newer one came); the elements, when read, are current")
+            }
         }
         let app = reading.foreground?.describe ?? "unknown"
         var header = ["app: \(app)   read: \(ISO8601DateFormatter().string(from: Date())) (\(reading.ms) ms)" + (notes.isEmpty ? "" : "   note: \(notes.joined(separator: "; "))")]
@@ -1422,12 +1440,29 @@ final class Computer: @unchecked Sendable {
         var tapRead: TapRead?
         if error == nil, moreKind == ActionKind.tap.rawValue, let numberTap {
             tapRead = await readNumberTap(numberTap, started: readStarted, until: until)
+            if let initialRead = tapRead, !initialRead.confirmed,
+               config.retryDroppedTaps(), sensitive == nil, toRun.count == 1,
+               until - now() > config.readTimeout + 1.5 {
+                await sleep(seconds: 0.22)
+                let (retryDid, retryError, _, _) = await run(toRun, started: started, until: until, numberedFrom: actions.count - toRun.count, moved: movedBefore, approved: approved, onActionSucceeded: onActionSucceeded)
+                if retryError == nil {
+                    let retryStarted = now()
+                    let secondRead = await readNumberTap(numberTap, started: retryStarted, until: until)
+                    tapRead = secondRead
+                    if secondRead.confirmed {
+                        did.append("retried dropped tap once (now confirmed)")
+                    } else {
+                        did += retryDid
+                    }
+                }
+            }
             if let tapRead, !tapRead.confirmed {
                 if tapRead.reading?.png == nil {
                     lastPNG = nil
                     lastPNGAt = nil
                 }
-                extra.append("touch effect: unconfirmed (\(tapRead.reason)). Recheck the display with look before continuing. The tap was sent once.")
+                let sentNote = config.retryDroppedTaps() ? "The tap was retried once." : "The tap was sent once."
+                extra.append("touch effect: unconfirmed (\(tapRead.reason)). Recheck the display with look before continuing. \(sentNote)")
             }
         }
         let launched = toRun.compactMap { $0["launch"].flatMap { $0.string ?? $0["bundle"]?.string } }.last
@@ -1481,6 +1516,18 @@ final class Computer: @unchecked Sendable {
         let seenTree = lastTree, seenPicture = lastPicture
         var result = await readAndReply(until: until, full: full, changes: true, checkingTouch: checkingTouch && tapRead == nil, did: did, error: error,
                                         extra: (approvedNote.map { [$0] } ?? []) + extra, reading: tapRead?.reading ?? screenObservation?.reading)
+        if checkingTouch, tapRead == nil, config.retryDroppedTaps(), sensitive == nil, toRun.count == 1,
+           result.text.contains("screen_changed: false"),
+           until - now() > config.readTimeout + 1.5 {
+            await sleep(seconds: 0.22)
+            let (_, retryError, _, _) = await run(toRun, started: started, until: until, numberedFrom: actions.count - toRun.count, moved: movedBefore, approved: approved, onActionSucceeded: onActionSucceeded)
+            if retryError == nil {
+                await sleep(seconds: 0.25)
+                lastTree = seenTree
+                lastPicture = seenPicture
+                result = await readAndReply(until: until, full: full, changes: true, checkingTouch: checkingTouch, did: did + ["retried dropped tap once"], error: error, extra: (approvedNote.map { [$0] } ?? []) + extra)
+            }
+        }
         // The read shows Poki in front where another app was being worked in: a tap at the top of
         // the screen landed on Poki's Live Activity in the Dynamic Island. The app comes back and
         // the read is made again, so the model never sees (or acts in) Poki's own screen.
@@ -2536,13 +2583,13 @@ final class Computer: @unchecked Sendable {
     private func settledPause(_ pause: Double, before: String, generation: UInt64, earliestAllowedAt: Double, beforePicture: PictureSketch?, until: Double) async -> (waited: Double, settled: Bool, observation: FreshScreenObservation?) {
         let began = now()
         guard let screen = size else { await sleep(seconds: pause); return (pause, false, nil) }
-        await sleep(seconds: min(pause, 0.05))
+        await sleep(seconds: min(pause, 0.03))
         var lastElements: [Element]?
         var samples = 0
         var targetAt: Double?
         while true {
             let left = pause - (now() - began)
-            guard (lastElements != nil ? left > 0.14 : left > 0.20) else { break }
+            guard (lastElements != nil ? left > 0.10 : left > 0.16) else { break }
             guard let tree = try? await withDeadline(left, "a read while the screen settles", { [runner, format = config.treeFormat] in
                 try await runner.tree(timeout: left, format: format, countsAsMiss: false, appAfterSource: true)
             }) else { break }
@@ -2562,7 +2609,7 @@ final class Computer: @unchecked Sendable {
             } else {
                 lastElements = nil
             }
-            await sleep(seconds: 0.06)
+            await sleep(seconds: 0.04)
         }
         cancelPreparedCapture()
         let rest = pause - (now() - began)

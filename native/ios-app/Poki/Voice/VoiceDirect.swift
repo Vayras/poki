@@ -2,17 +2,26 @@ import AVFoundation
 import Foundation
 import Speech
 
-/// An account live voice can run on: an OpenAI API key, or a custom provider whose service has the
-/// Realtime API (at its first address).
+/// An account live voice can run on: an OpenAI API key, a Gemini API key (Gemini Live API), or a
+/// custom provider whose service has the Realtime API (at its first address).
 enum VoiceAccount: Hashable, Sendable {
     case openai
+    case gemini
     case custom(UUID)
 
     /// Where this account's voice settings are kept: OpenAI's under the original names.
     var storeSuffix: String {
         switch self {
         case .openai: ""
+        case .gemini: ".gemini"
         case .custom(let id): ".custom.\(id.uuidString)"
+        }
+    }
+
+    var liveVoiceRoute: LiveVoiceRoute {
+        switch self {
+        case .gemini: .gemini
+        case .openai, .custom: .realtimeAPI
         }
     }
 
@@ -21,16 +30,18 @@ enum VoiceAccount: Hashable, Sendable {
     func name(in storage: PokiStorage = .live) -> String {
         switch self {
         case .openai: "OpenAI"
+        case .gemini: "Gemini"
         case .custom(let id): CustomProviders.provider(id, storage: storage)?.displayName ?? AppLocalization.text(LocalizedStringResource("Custom Endpoint"))
         }
     }
 
-    /// The Realtime API's base address.
+    /// The Realtime or Gemini Live API's base address.
     var base: URL? { base(in: .live) }
 
     func base(in storage: PokiStorage = .live) -> URL? {
         switch self {
         case .openai: URL(string: "https://api.openai.com/v1")
+        case .gemini: URL(string: "https://generativelanguage.googleapis.com/v1beta")
         case .custom(let id): CustomProviders.provider(id, storage: storage)?.primary.flatMap { URL(string: $0.normalized) }
         }
     }
@@ -52,12 +63,14 @@ enum VoiceDirect {
     private static let liveBackend = "gpt-6-luna"
 
     /// The account live voice runs on now: a custom provider with live voice on and an address, else
-    /// the OpenAI key with live voice on, else none.
+    /// the OpenAI key with live voice on, else the Gemini key with live voice on, else none.
     static var account: VoiceAccount? { account(in: .live) }
 
     static func account(in storage: PokiStorage = .live) -> VoiceAccount? {
         if let custom = CustomProviders.all(in: storage).first(where: { $0.liveVoice && $0.primary != nil }) { return .custom(custom.id) }
-        return isEnabled(in: storage) && ModelKeys.hasKey(.openai, storage: storage) ? .openai : nil
+        if isEnabled(in: storage) && ModelKeys.hasKey(.openai, storage: storage) { return .openai }
+        if isGeminiEnabled(in: storage) && ModelKeys.hasKey(.gemini, storage: storage) { return .gemini }
+        return nil
     }
 
     /// The account whose voice models the settings show and the session uses: the live one, else OpenAI.
@@ -65,8 +78,8 @@ enum VoiceDirect {
 
     static func settingsAccount(in storage: PokiStorage = .live) -> VoiceAccount { account(in: storage) ?? .openai }
 
-    /// The live voice account's key, when live voice can run: the OpenAI key, or the custom service's
-    /// (empty when it needs none).
+    /// The live voice account's key, when live voice can run: the OpenAI or Gemini key, or the custom
+    /// service's (empty when it needs none).
     static var apiKey: String? { apiKey(in: .live) }
 
     static func apiKey(in storage: PokiStorage = .live) -> String? { apiKey(for: account(in: storage), storage: storage) }
@@ -74,6 +87,7 @@ enum VoiceDirect {
     static func apiKey(for account: VoiceAccount?, storage: PokiStorage = .live) -> String? {
         switch account {
         case .openai: ModelKeys.key(.openai, storage: storage)
+        case .gemini: ModelKeys.key(.gemini, storage: storage)
         case .custom(let id): CustomProviders.key(id, storage: storage) ?? ""
         case nil: nil
         }
@@ -94,11 +108,23 @@ enum VoiceDirect {
         ModelKeys.saved += 1
     }
 
+    /// The owner's switch in Accounts › Gemini › Live Voice (on unless turned off).
+    static func isGeminiEnabled(in storage: PokiStorage = .live) -> Bool {
+        storage.defaults.object(forKey: "voice.gemini.enabled") as? Bool ?? true
+    }
+
+    static func setGeminiEnabled(_ value: Bool, in storage: PokiStorage = .live) {
+        storage.defaults.set(value, forKey: "voice.gemini.enabled")
+        ModelKeys.saved += 1
+    }
+
     /// Live voice on one account. One account runs it at a time: switching one on switches the others off.
     static func isOn(_ account: VoiceAccount, storage: PokiStorage = .live) -> Bool {
+        let customOn = CustomProviders.all(in: storage).contains(where: { $0.liveVoice })
         switch account {
-        case .openai: isEnabled(in: storage) && !CustomProviders.all(in: storage).contains(where: { $0.liveVoice })
-        case .custom(let id): CustomProviders.provider(id, storage: storage)?.liveVoice == true
+        case .openai: return isEnabled(in: storage) && !customOn
+        case .gemini: return isGeminiEnabled(in: storage) && !customOn && !(isEnabled(in: storage) && ModelKeys.hasKey(.openai, storage: storage))
+        case .custom(let id): return CustomProviders.provider(id, storage: storage)?.liveVoice == true
         }
     }
 
@@ -110,8 +136,17 @@ enum VoiceDirect {
         }
         CustomProviders.setAll(providers, in: storage)
         switch account {
-        case .openai: setEnabled(on, in: storage)
-        case .custom: if on { storage.defaults.set(false, forKey: "voice.openai.enabled") }
+        case .openai:
+            storage.defaults.set(on, forKey: "voice.openai.enabled")
+            if on { storage.defaults.set(false, forKey: "voice.gemini.enabled") }
+        case .gemini:
+            storage.defaults.set(on, forKey: "voice.gemini.enabled")
+            if on { storage.defaults.set(false, forKey: "voice.openai.enabled") }
+        case .custom:
+            if on {
+                storage.defaults.set(false, forKey: "voice.openai.enabled")
+                storage.defaults.set(false, forKey: "voice.gemini.enabled")
+            }
         }
         ModelKeys.saved += 1
     }
@@ -213,6 +248,41 @@ enum VoiceDirect {
                   let description = tool["description"], let schema = tool["parameters"] else { return nil }
             return ["type": "function", "name": name, "description": description, "inputSchema": schema]
         }
+    }
+
+    /// Phone tools formatted as Gemini `functionDeclarations` (stripping unsupported JSON Schema keys
+    /// such as `additionalProperties` and omitting empty `parameters` objects), including instant
+    /// voice task cancellation.
+    static var geminiTools: [[String: Any]] {
+        var declarations: [[String: Any]] = tools(live: false).compactMap { tool in
+            guard let name = tool["name"] as? String, localTools.contains(name),
+                  let description = tool["description"] as? String else { return nil }
+            var decl: [String: Any] = ["name": name, "description": description]
+            if let schema = tool["parameters"] as? [String: Any],
+               let properties = schema["properties"] as? [String: Any], !properties.isEmpty {
+                decl["parameters"] = sanitizeGeminiSchema(schema)
+            }
+            return decl
+        }
+        declarations.append([
+            "name": cancelCurrentTask,
+            "description": "Stop further steps of the current phone task immediately when the user explicitly says stop or cancel.",
+        ])
+        return declarations
+    }
+
+    private static func sanitizeGeminiSchema(_ value: Any) -> Any {
+        if let dict = value as? [String: Any] {
+            var out: [String: Any] = [:]
+            for (k, v) in dict where k != "additionalProperties" {
+                out[k] = sanitizeGeminiSchema(v)
+            }
+            return out
+        }
+        if let array = value as? [Any] {
+            return array.map(sanitizeGeminiSchema)
+        }
+        return value
     }
 
     /// PokiCore's own description of do (the text chat's), so voice knows every action the chat knows:

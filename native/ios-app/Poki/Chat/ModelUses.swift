@@ -78,7 +78,7 @@ enum ProviderRef: Hashable, Identifiable {
             ModelUse.allCases.filter { use in
                 switch use {
                 case .chat: ModelAccounts.canChat(provider)
-                case .voice: provider == .openai
+                case .voice: provider == .openai || provider == .gemini
                 case .decision: AccountDecisions.canDecide(provider)
                 case .senses: false
                 }
@@ -313,7 +313,9 @@ enum ModelPicks {
                 let items: [ModelGroup.Item]
                 switch use {
                 case .chat: items = ModelCatalog.available(provider).map { .init(name: $0.name, pick: .account(provider, $0.id)) }
-                case .voice: items = ModelCatalog.voiceOffered(for: .openai).map { .init(name: $0.name, pick: .voice(.openai, $0.id)) }
+                case .voice:
+                    let account: VoiceAccount = provider == .gemini ? .gemini : .openai
+                    items = ModelCatalog.voiceOffered(for: account).map { .init(name: $0.name, pick: .voice(account, $0.id)) }
                 case .decision: items = DecisionOffers.available(provider).map { .init(name: $0.name, pick: .account(provider, $0.id)) }
                 case .senses: items = []
                 }
@@ -440,12 +442,13 @@ struct ModelTickList: View {
     var body: some View {
         Form {
             if use == .voice {
+                let voiceRoute = voiceAccount.liveVoiceRoute
                 Section {
                     NavigationLink {
-                        LiveVoicePickerView(route: .realtimeAPI)
+                        LiveVoicePickerView(route: voiceRoute)
                     } label: {
                         LabeledContent {
-                            Text(verbatim: VoiceCatalog.voice(for: .realtimeAPI).displayName)
+                            Text(verbatim: VoiceCatalog.voice(for: voiceRoute).displayName)
                         } label: {
                             Text("Speaking Voice")
                         }
@@ -539,6 +542,7 @@ struct ModelTickList: View {
 
     private var voiceAccount: VoiceAccount {
         if case .custom(let id) = provider { return .custom(id) }
+        if case .account(.gemini) = provider { return .gemini }
         return .openai
     }
 

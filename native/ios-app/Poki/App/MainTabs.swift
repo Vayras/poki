@@ -21,10 +21,38 @@ struct ApprovalsView: View {
     }
 }
 
-/// The two sections of Approvals, for the page above and for Poki › Approvals (ESP-340), which shows
+/// User-managed additional protected app bundle IDs that always require explicit approval.
+enum ProtectedApps {
+    static let key = "approvals.extraGuardedApps"
+
+    static var customBundleIDs: [String] {
+        UserDefaults.standard.stringArray(forKey: key) ?? []
+    }
+
+    static func add(_ raw: String) {
+        let id = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !id.isEmpty else { return }
+        var current = customBundleIDs
+        guard !current.contains(id) else { return }
+        current.append(id)
+        current.sort()
+        UserDefaults.standard.set(current, forKey: key)
+    }
+
+    static func remove(_ id: String) {
+        var current = customBundleIDs
+        current.removeAll { $0 == id }
+        UserDefaults.standard.set(current, forKey: key)
+    }
+}
+
+/// The sections of Approvals, for the page above and for Poki › Approvals (ESP-340), which shows
 /// them with what the phone does when a task ends.
 struct ApprovalsSections: View {
     @Environment(AppModel.self) private var model
+    @State private var customApps = ProtectedApps.customBundleIDs
+    @State private var addingApp = false
+    @State private var newBundleID = ""
 
     private var levels: [ApprovalClassifier.Level] { ApprovalClassifier.Level.allCases }
 
@@ -88,6 +116,44 @@ struct ApprovalsSections: View {
                     }
                     .settingsFooter()
                 }
+            }
+            Section {
+                ForEach(customApps, id: \.self) { bundleID in
+                    HStack {
+                        Text(verbatim: bundleID).font(.footnote.monospaced())
+                        Spacer()
+                        Button(role: .destructive) {
+                            ProtectedApps.remove(bundleID)
+                            customApps = ProtectedApps.customBundleIDs
+                        } label: {
+                            Image(systemName: "minus.circle.fill")
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                }
+                Button("Add Protected App", systemImage: "shield.lefthalf.filled") {
+                    newBundleID = ""
+                    addingApp = true
+                }
+            } header: {
+                Group { Text("Protected Apps") }.settingsHeader()
+            } footer: {
+                Group {
+                    Text("Wallets, password managers, and major payment apps are already protected. Add any extra app bundle ID (for example your bank or brokerage) to always require confirmation before tapping or typing inside it.")
+                }
+                .settingsFooter()
+            }
+            .alert("Add Protected App", isPresented: $addingApp) {
+                TextField("Bundle ID (e.g. com.bank.app)", text: $newBundleID)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                Button("Cancel", role: .cancel) {}
+                Button("Add") {
+                    ProtectedApps.add(newBundleID)
+                    customApps = ProtectedApps.customBundleIDs
+                }
+            } message: {
+                Text("Every tap or keystroke inside this app will require your explicit confirmation.")
             }
         }
     }

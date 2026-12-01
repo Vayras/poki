@@ -7,11 +7,14 @@ enum LiveVoiceRoute: String, CaseIterable, Hashable, Sendable {
     case realtimeAPI
     /// ChatGPT account direct live voice via `CodexVoice` (`codex-rs` realtime v3).
     case chatgpt
+    /// Google Gemini Live API (`BidiGenerateContent` WebSocket).
+    case gemini
 
     var defaultVoice: LiveVoiceOption {
         switch self {
         case .realtimeAPI: .marin
         case .chatgpt: .cove
+        case .gemini: .kore
         }
     }
 
@@ -24,11 +27,12 @@ enum LiveVoiceRoute: String, CaseIterable, Hashable, Sendable {
         switch self {
         case .realtimeAPI: "voice.speaker"
         case .chatgpt: "voice.speaker.chatgpt"
+        case .gemini: "voice.speaker.gemini"
         }
     }
 }
 
-/// Official GPT live voice options, partitioned by the backend route that supports each voice.
+/// Official live voice options, partitioned by the backend route that supports each voice.
 enum LiveVoiceOption: String, CaseIterable, Identifiable, Hashable, Sendable {
     // OpenAI Realtime API / GPT-Live (10 official voices; marin and cedar recommended).
     case marin
@@ -52,6 +56,16 @@ enum LiveVoiceOption: String, CaseIterable, Identifiable, Hashable, Sendable {
     case breeze
     case arbor
     case sol
+
+    // Google Gemini Live API prebuilt voices.
+    case kore
+    case puck
+    case charon
+    case fenrir
+    case aoede
+    case zephyr
+    case leda
+    case orus
 
     private struct Spec {
         let route: LiveVoiceRoute
@@ -80,6 +94,14 @@ enum LiveVoiceOption: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .breeze: Spec(route: .chatgpt, name: "Breeze", personality: "Animated and earnest")
         case .arbor: Spec(route: .chatgpt, name: "Arbor", personality: "Easygoing and versatile")
         case .sol: Spec(route: .chatgpt, name: "Sol", personality: "Savvy and relaxed")
+        case .kore: Spec(route: .gemini, name: "Kore", personality: "Firm and clear")
+        case .puck: Spec(route: .gemini, name: "Puck", personality: "Upbeat and lively")
+        case .charon: Spec(route: .gemini, name: "Charon", personality: "Informative and steady")
+        case .fenrir: Spec(route: .gemini, name: "Fenrir", personality: "Excitable and warm")
+        case .aoede: Spec(route: .gemini, name: "Aoede", personality: "Breezy and natural")
+        case .zephyr: Spec(route: .gemini, name: "Zephyr", personality: "Bright and crisp")
+        case .leda: Spec(route: .gemini, name: "Leda", personality: "Youthful and gentle")
+        case .orus: Spec(route: .gemini, name: "Orus", personality: "Grounded and direct")
         }
     }
 
@@ -87,6 +109,8 @@ enum LiveVoiceOption: String, CaseIterable, Identifiable, Hashable, Sendable {
     var route: LiveVoiceRoute { spec.route }
     var displayName: String { AppLocalization.text(spec.name) }
     var personality: String { AppLocalization.text(spec.personality) }
+    /// Prebuilt voice name sent to Gemini Live (`Kore`, `Puck`, ...).
+    var geminiVoiceName: String { rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
 }
 
 /// Persists and resolves live voice selections per route, guaranteeing every handshake receives a

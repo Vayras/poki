@@ -1511,11 +1511,11 @@ struct ComposerInputView: View {
 
     /// Talk with Poki with no voice key (or Live Voice off): what it is missing, and where to add it.
     private func postVoiceKeyNotice() {
-        let off = ModelKeys.hasKey(.openai) && VoiceDirect.account == nil
+        let off = (ModelKeys.hasKey(.openai) || ModelKeys.hasKey(.gemini)) && VoiceDirect.account == nil
         notices.post(Notice(id: Self.voiceKeyNotice, style: .warning,
                             title: AppLocalization.text(off ? LocalizedStringResource("Live Voice Is Off") : LocalizedStringResource("No Voice Key Set Up")),
                             message: AppLocalization.text(off ? LocalizedStringResource("Turn it on in Settings. Dictate works without it.")
-                                                              : LocalizedStringResource("Talk needs an OpenAI key. Dictate works without one.")),
+                                                              : LocalizedStringResource("Talk needs an OpenAI or Gemini key. Dictate works without one.")),
                             actionTitle: AppLocalization.text(off ? LocalizedStringResource("Open Settings") : LocalizedStringResource("Add Key"))),
                      action: { needsKey = false; openVoiceKey() }, onDismiss: { needsKey = false })
     }

@@ -154,6 +154,17 @@ enum ModelCatalog {
             let voice = items.compactMap { $0["id"] as? String }.filter { $0.contains("realtime") && !$0.contains("transcribe") }.sorted()
             storage.defaults.set(voice, forKey: "models.listed.voice")
         }
+        if provider == .gemini {
+            let voice = items.compactMap { item -> String? in
+                guard let raw = item["name"] as? String else { return nil }
+                let id = raw.hasPrefix("models/") ? String(raw.dropFirst(7)) : raw
+                let methods = item["supportedGenerationMethods"] as? [String] ?? []
+                let lower = id.lowercased()
+                let isLive = methods.contains("bidiGenerateContent") || lower.contains("native-audio") || lower.contains("-live")
+                return isLive ? id : nil
+            }.sorted()
+            storage.defaults.set(Array(Set(voice)).sorted(), forKey: "models.listed.voice.gemini")
+        }
         if provider == .openrouter {
             let reasoning = items.compactMap { item -> String? in
                 guard let id = item["id"] as? String, usable(id, provider),
@@ -521,6 +532,8 @@ enum ModelCatalog {
     /// has been read).
     static let voiceDefault = "gpt-live-1.1"
     static let voiceRealtime = "gpt-realtime-2.1"
+    static let voiceGeminiDefault = "gemini-2.5-flash-native-audio-preview-12-2025"
+    static let voiceGeminiPreview = "gemini-3.1-flash-live-preview"
 
     static func voiceChoices(for account: VoiceAccount, storage: PokiStorage = .live) -> [ChatModelChoice] {
         switch account {
@@ -528,6 +541,13 @@ enum ModelCatalog {
             let listed = (storage.defaults.stringArray(forKey: "models.listed.voice") ?? []).filter { $0 != voiceDefault && $0 != voiceRealtime }
             return [ChatModelChoice(id: voiceDefault, name: "GPT-Live 1.1"), ChatModelChoice(id: voiceRealtime, name: "GPT Realtime 2.1")]
                 + listed.map { ChatModelChoice(id: $0, name: $0) }
+        case .gemini:
+            let builtins = [voiceGeminiDefault, voiceGeminiPreview]
+            let listed = (storage.defaults.stringArray(forKey: "models.listed.voice.gemini") ?? []).filter { !builtins.contains($0) }
+            return [
+                ChatModelChoice(id: voiceGeminiDefault, name: "Gemini 2.5 Flash Native Audio"),
+                ChatModelChoice(id: voiceGeminiPreview, name: "Gemini 3.1 Flash Live"),
+            ] + listed.map { ChatModelChoice(id: $0, name: $0) }
         case .custom(let id):
             let listed = storage.defaults.stringArray(forKey: "models.listed.voice.custom.\(id.uuidString)") ?? []
             return (listed.isEmpty ? [voiceRealtime] : listed).map { ChatModelChoice(id: $0, name: $0) }
@@ -538,6 +558,7 @@ enum ModelCatalog {
         if let saved = storage.defaults.stringArray(forKey: "models.enabled.voice" + account.storeSuffix) { return Set(saved) }
         switch account {
         case .openai: return [voiceDefault]
+        case .gemini: return [voiceGeminiDefault, voiceGeminiPreview]
         case .custom: return Set(voiceChoices(for: account, storage: storage).prefix(1).map(\.id))
         }
     }

@@ -14,6 +14,11 @@ import PokiCore
 final class LocalListener: @unchecked Sendable {
     static let port: NWEndpoint.Port = 47_100
     static let service = "_poki._tcp"
+    /// Opt-in flag to allow unencrypted Wi-Fi LAN connections on port 47100.
+    /// Defaults to `false` (loopback / USB `usbmuxd` only) to prevent passive sniffing and
+    /// active TCP hijacking on untrusted Wi-Fi networks.
+    static let allowWiFiKey = "local.allowWiFi"
+    static var allowWiFi: Bool { UserDefaults.standard.bool(forKey: allowWiFiKey) }
 
     private let queue = DispatchQueue(label: "poki.local-listener")
     private let lock = NSLock()
@@ -27,19 +32,29 @@ final class LocalListener: @unchecked Sendable {
         self.log = log
     }
 
-    /// Starts listening; `name` is the Bonjour name computers see (the phone's name).
+    /// Starts listening; `name` is the Bonjour name computers see (only advertised when Wi-Fi is opted in).
     func start(name: String) {
         guard lock.withLock({ listener == nil }) else { return }
         do {
+            let allowLAN = Self.allowWiFi
             let parameters = NWParameters.tcp
             parameters.allowLocalEndpointReuse = true
             parameters.includePeerToPeer = false
-            let listener = try NWListener(using: parameters, on: Self.port)
-            listener.service = NWListener.Service(name: String(name.prefix(60)), type: Self.service)
+            let listener: NWListener
+            if allowLAN {
+                listener = try NWListener(using: parameters, on: Self.port)
+                listener.service = NWListener.Service(name: String(name.prefix(60)), type: Self.service)
+            } else {
+                parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: Self.port)
+                listener = try NWListener(using: parameters)
+            }
             listener.newConnectionHandler = { [weak self] connection in self?.accept(connection) }
             listener.stateUpdateHandler = { [weak self, weak listener, log] state in
                 switch state {
-                case .ready: log("listening for computers on port \(Self.port.rawValue)")
+                case .ready:
+                    log(allowLAN
+                        ? "listening for computers on port \(Self.port.rawValue) (USB + Wi-Fi)"
+                        : "listening for computers on 127.0.0.1:\(Self.port.rawValue) (USB only; Wi-Fi disabled)")
                 case .failed(let error):
                     log("local listener failed: \(error)")
                     // A failed listener never listens again: it is let go so the next start makes a new one.
@@ -77,6 +92,11 @@ final class LocalListener: @unchecked Sendable {
             case .ready:
                 connection.stateUpdateHandler = nil
                 let transport = Self.transport(of: connection.currentPath)
+                if transport == .wifi && !Self.allowWiFi {
+                    self.log("refused unencrypted Wi-Fi connection on port \(Self.port.rawValue)")
+                    connection.cancel()
+                    return
+                }
                 self.log("a computer connected over \(transport.rawValue)")
                 let framed = LineConnection(connection)
                 Task { [serve] in await serve(framed, transport) }

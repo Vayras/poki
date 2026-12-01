@@ -73,6 +73,10 @@ final class SelfSigner {
     /// How often Poki looks after its signing by itself while it stays up. Without an Apple Account it
     /// only looks up the newest build, and no more often than this: GitHub limits unsigned reads per hour.
     static let checkEvery: TimeInterval = 3 * 3600
+    /// Opt-in flag for background update checks to `releases.poki.bot` / upstream GitHub.
+    /// Defaults to `false` on this fork so nothing contacts upstream servers automatically.
+    static let autoUpdateCheckKey = "privacy.autoUpdateCheck"
+    static var autoUpdateCheckEnabled: Bool { UserDefaults.standard.bool(forKey: autoUpdateCheckKey) }
 
     private(set) var status: Status?
     private(set) var teams: [Team] = []
@@ -459,6 +463,10 @@ final class SelfSigner {
         guard installFinish == .idle else { return }
         // Not before start() has the signer configured (it calls this itself once it has).
         guard status != nil, !needsCode, !rateLimited else { return }
+        guard Self.autoUpdateCheckEnabled else {
+            if canPrepare { Task { await prepareDue() } }
+            return
+        }
         if Self.isMaintainThrottled(lastCheck: lastCheck) {
             if canPrepare { Task { await prepareDue() } }
             return

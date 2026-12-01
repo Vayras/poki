@@ -29,11 +29,14 @@ struct ModelSettingsView: View {
         .navigationTitle(AppLocalization.text("Models"))
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $enteringVoiceKey) { KeyEntry(provider: .openai).outsideStartFlow() }
-        .navigationDestination(isPresented: $showingLiveVoice) { ModelTickList(use: .voice, provider: .account(.openai)) }
+        .navigationDestination(isPresented: $showingLiveVoice) {
+            ModelTickList(use: .voice, provider: .account(ModelKeys.hasKey(.gemini) && !ModelKeys.hasKey(.openai) ? .gemini : .openai))
+        }
         .task {
             guard opensVoiceKey, !openedForVoice else { return }
             openedForVoice = true
-            if !ModelKeys.hasKey(.openai) { enteringVoiceKey = true } else if VoiceDirect.account == nil { showingLiveVoice = true }
+            let hasVoiceProvider = ModelKeys.hasKey(.openai) || ModelKeys.hasKey(.gemini)
+            if !hasVoiceProvider { enteringVoiceKey = true } else if VoiceDirect.account == nil { showingLiveVoice = true }
         }
     }
 }
@@ -635,6 +638,7 @@ struct KeyEntry: View {
                 ModelKeys.selectedProvider = provider
                 if let first = ModelCatalog.available(provider).first { ModelKeys.selectedModel = first.id }
                 if provider == .openai, VoiceDirect.account == nil { VoiceDirect.set(.openai, on: true) }
+                if provider == .gemini, VoiceDirect.account == nil { VoiceDirect.set(.gemini, on: true) }
                 Task { _ = try? await ModelCatalog.refresh(provider) }
             }
             key = ""

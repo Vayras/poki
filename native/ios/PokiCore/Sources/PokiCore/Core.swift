@@ -13,8 +13,21 @@ public struct CoreConfig: Sendable {
     /// allowed, false turned off, nil not seen before (refused until allowed). Nil here lets every
     /// computer in, as before there was a list.
     public var computerAccess: (@Sendable (ClientComputer) -> Bool?)? = nil
-    /// The rules a step is judged by now: `sensitive` as the way of asking narrows it.
-    var rules: SensitivityRules { sensitive.asked(approvalMode()) }
+    /// Additional app bundle IDs chosen by the owner that always require explicit approval.
+    public var extraGuardedApps: @Sendable () -> [String] = { [] }
+    /// The rules a step is judged by now: `sensitive` as the way of asking narrows it,
+    /// always preserving built-in and user-configured guarded apps.
+    var rules: SensitivityRules {
+        var r = sensitive.asked(approvalMode())
+        let extra = extraGuardedApps()
+        if !extra.isEmpty {
+            let existing = Set(r.guardedApps)
+            for id in extra where !id.isEmpty && !existing.contains(id) {
+                r.guardedApps.append(id)
+            }
+        }
+        return r
+    }
     /// How long `do` holds for an approval before answering approval_required. Owners took 42 to 47 s
     /// to approve on the phone, so this is as long as a request lives (`Approvals.lifetime`, 120 s)
     /// less a margin; a relay that gives up sooner shortens it for the call (`RelayRequest.answerBy`).
@@ -71,6 +84,14 @@ public struct CoreConfig: Sendable {
     /// changed and holds still, in place of the whole fixed pause. Read at each call. On unless the
     /// host turns it off (the app's Testing Options).
     public var quickRead: @Sendable () -> Bool = { true }
+    /// Skips uploading redundant JPEG screenshots on text-native Apple apps (Settings, Notes,
+    /// Messages, Mail, Reminders, Contacts, Calendar, Calculator) when the accessibility tree is
+    /// already complete and `full` is false. Off by default in CoreConfig; turned on by the app's
+    /// SpeedOptions for faster, cheaper steps.
+    public var skipTextAppScreenshots: @Sendable () -> Bool = { false }
+    /// Automatically retries a single non-sensitive numbered tap once when the initial tap produces
+    /// no confirmed screen change (mitigates silent iOS dropped taps after launches/transitions).
+    public var retryDroppedTaps: @Sendable () -> Bool = { false }
     public var screenHistory: ScreenHistorySource?
 
     public init(runnerURL: URL = URL(string: "http://127.0.0.1:8100")!, sensitive: SensitivityRules = SensitivityRules(), approvalWait: Double = 115, toolDeadline: Double = 25, actionCap: Double = 6, readTimeout: Double = 4, busyWait: Double = 2, runnerWait: Double = 15, treeFormat: String = "xml", ownApps: [String] = ["nz.zheha.poki"], accessibilityDeadline: Double = 2, taskGap: Double = 300, humanize: Bool? = nil, screenHistory: ScreenHistorySource? = nil) {

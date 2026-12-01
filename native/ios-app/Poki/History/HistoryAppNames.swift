@@ -64,6 +64,7 @@ enum HistoryAppNames {
     /// Returns whether a name arrived.
     @discardableResult
     static func load(_ id: String) async -> Bool {
+        guard UserDefaults.standard.bool(forKey: "privacy.itunesLookup") else { return false }
         let low = id.lowercased()
         guard !isNamed(id), !low.hasPrefix("com.apple."), id.split(separator: ".").count >= 2 else { return false }
         var missed = UserDefaults.standard.dictionary(forKey: missedKey) as? [String: Double] ?? [:]

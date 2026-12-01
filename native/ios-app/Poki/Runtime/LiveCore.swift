@@ -24,6 +24,7 @@ final class LiveCore: CoreSession {
         // Read at each step, from the saved choice the Approvals page shows: Never Ask lets optional
         // steps go; payments, deletions and guarded apps still wait.
         config.approvalMode = { ApprovalClassifier.mode(in: storage) }
+        config.extraGuardedApps = { ProtectedApps.customBundleIDs }
         // Agents › Computers: a computer the owner turned off, or has not answered yet, is refused.
         config.computerAccess = { ComputerAccess.decision($0.id) }
         // Read at each run, from Settings › Models › Fast Decisions: nil until a model is picked, and
@@ -35,6 +36,8 @@ final class LiveCore: CoreSession {
         config.resolveInstalledApp = { KnownApps.installedLaunchID($0, isInstalled: Self.isInstalledOnPhone) }
         config.appNames = { SpeedOptions.appNames }
         config.quickRead = { SpeedOptions.quickRead }
+        config.skipTextAppScreenshots = { SpeedOptions.textFirstMode }
+        config.retryDroppedTaps = { SpeedOptions.retryDroppedTaps }
         config.screenHistory = HistoryStore.agentSource
         core = PokiCore(config: config, host: host, transport: transport)
         (events, continuation) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(64))

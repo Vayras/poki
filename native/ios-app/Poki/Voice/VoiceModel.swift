@@ -627,6 +627,7 @@ final class VoiceModel {
 
     /// Opens the connection for one session: events, then why it closed.
     private let connection: @MainActor (@escaping @MainActor ([String: Any]) -> Void, @escaping @MainActor (String) -> Void) -> VoiceConnection
+    private let geminiConnection: @MainActor (String, String, @escaping @MainActor ([String: Any]) -> Void, @escaping @MainActor (String) -> Void) -> VoiceConnection
     private var connectionAttempt: Int?
     private let time: VoiceClock
     @ObservationIgnored private var lifecycleObservers: [NSObjectProtocol] = []
@@ -641,6 +642,9 @@ final class VoiceModel {
          holdMicrophone: @escaping @MainActor (Bool) -> Void = { _ in },
          readyCue: @escaping @MainActor () -> Void = { VoiceReadyCue.play() },
          connection: @escaping @MainActor (@escaping @MainActor ([String: Any]) -> Void, @escaping @MainActor (String) -> Void) -> VoiceConnection = { VoiceLink(onEvent: $0, onClosed: $1) },
+         geminiConnection: @escaping @MainActor (String, String, @escaping @MainActor ([String: Any]) -> Void, @escaping @MainActor (String) -> Void) -> VoiceConnection = { model, voice, onEvent, onClosed in
+             GeminiLiveLink(model: model, voiceName: voice, onEvent: onEvent, onClosed: onClosed)
+         },
          time: VoiceClock = VoiceClock(),
          monotonicUptime: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
          openingSpeech: OpeningSpeech = .system,
@@ -654,6 +658,7 @@ final class VoiceModel {
         self.holdMicrophone = holdMicrophone
         self.readyCue = readyCue
         self.connection = connection
+        self.geminiConnection = geminiConnection
         self.time = time
         self.monotonicUptime = monotonicUptime
         self.openingSpeech = openingSpeech
@@ -763,6 +768,7 @@ final class VoiceModel {
     /// How voice runs now, for the settings screen.
     var route: String {
         if case .custom = VoiceDirect.account(in: storage) { return AppLocalization.text(LocalizedStringResource("\(VoiceDirect.settingsAccount(in: storage).name(in: storage)), straight from this iPhone")) }
+        if VoiceDirect.account(in: storage) == .gemini { return AppLocalization.text(LocalizedStringResource("Your Gemini key, straight from this iPhone")) }
         if VoiceDirect.apiKey(in: storage) != nil { return AppLocalization.text(LocalizedStringResource("Your OpenAI key, straight from this iPhone")) }
         if let bridge { return AppLocalization.text(LocalizedStringResource("Voice bridge at \(bridge.display)")) }
         if VoiceDirect.canDictate(in: storage) { return AppLocalization.text(LocalizedStringResource("Dictation to \(ModelKeys.selectedModelName(in: storage)); Poki reads the answer aloud")) }
@@ -939,6 +945,9 @@ final class VoiceModel {
             }
             if let key, let account {
                 let model = ModelCatalog.voiceModelID(for: account, storage: storage)
+                if account == .gemini {
+                    return VoiceBridge.Token(value: key, model: model, local_tools: VoiceDirect.localTools, live: false)
+                }
                 if microphone, account == .openai, model.hasPrefix("gpt-live-") {
                     return VoiceBridge.Token(value: nil, model: model, local_tools: VoiceDirect.localTools, live: true)
                 }
@@ -947,15 +956,29 @@ final class VoiceModel {
             guard let bridge else { throw VoiceError.noBridge }
             return try await bridge.token(preferLive: microphone)
         }
+        let usesGemini = !subscription && !rehearsing && account == .gemini && key != nil
         func makeLink(attempt: Int, direct: Bool) -> VoiceConnection {
             connectionAttempt = attempt
-            let link = connection({ [weak self] event in
-                guard !subscription, let self, self.session == number, self.connectionAttempt == attempt else { return }
-                self.handle(event, session: number)
-            }, { [weak self] reason in
-                guard let self, self.session == number, self.connectionAttempt == attempt else { return }
-                self.closed(reason, session: number)
-            })
+            let link: VoiceConnection
+            if usesGemini {
+                let model = ModelCatalog.voiceModelID(for: .gemini, storage: storage)
+                let voice = VoiceCatalog.voice(for: .gemini, in: storage).geminiVoiceName
+                link = geminiConnection(model, voice, { [weak self] event in
+                    guard !subscription, let self, self.session == number, self.connectionAttempt == attempt else { return }
+                    self.handle(event, session: number)
+                }, { [weak self] reason in
+                    guard let self, self.session == number, self.connectionAttempt == attempt else { return }
+                    self.closed(reason, session: number)
+                })
+            } else {
+                link = connection({ [weak self] event in
+                    guard !subscription, let self, self.session == number, self.connectionAttempt == attempt else { return }
+                    self.handle(event, session: number)
+                }, { [weak self] reason in
+                    guard let self, self.session == number, self.connectionAttempt == attempt else { return }
+                    self.closed(reason, session: number)
+                })
+            }
             self.link = link
             trace("connection opening, excludes VPN interfaces: \(direct)")
             if microphone {
@@ -984,7 +1007,7 @@ final class VoiceModel {
             }
         }
         do {
-            let openingLink = captureOpening && microphone ? makeLink(attempt: 1, direct: false) : nil
+            let openingLink = captureOpening && microphone && !usesGemini ? makeLink(attempt: 1, direct: false) : nil
             if let openingLink {
                 let captureStarted = time.now()
                 holdingMicrophone = true
@@ -2233,10 +2256,25 @@ final class VoiceModel {
             completeLiveControl(call, state: .failed, output: refusal)
             return
         }
-        if usesLive, call.name == VoiceDirect.cancelCurrentTask {
+        if call.name == VoiceDirect.cancelCurrentTask {
             trace("phone task cancellation requested by model tool")
-            if call.delegation.flatMap({ liveDelegations[$0] }) != .cancelled { cancelLiveTask() }
-            completeLiveControl(call, state: .done, output: "Cancelled further steps. A phone action already running may finish.")
+            if usesLive {
+                if call.delegation.flatMap({ liveDelegations[$0] }) != .cancelled { cancelLiveTask() }
+                completeLiveControl(call, state: .done, output: "Cancelled further steps. A phone action already running may finish.")
+            } else {
+                for operation in livePhoneOperations.values { operation.cancel() }
+                link?.send(["type": "output_audio_buffer.clear"])
+                var result = call
+                result.state = .done
+                result.output = "Cancelled further steps."
+                result.finished = Date()
+                result.delivered = ready && link?.send(["type": "conversation.item.create", "item": [
+                    "type": "function_call_output", "call_id": call.id, "output": result.output,
+                ]]) == true
+                calls.append(result)
+                phase = .listening
+                endIfDone()
+            }
             return
         }
         if stopped(call) {

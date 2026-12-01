@@ -340,7 +340,13 @@ private enum AppStoreLookup {
         case unreachable
     }
 
+    /// Opt-in flag for querying Apple's public `itunes.apple.com/lookup` API with installed app bundle IDs.
+    /// Defaults to `false` to avoid leaking installed app IDs over the network.
+    static let itunesLookupKey = "privacy.itunesLookup"
+    static var itunesLookupEnabled: Bool { UserDefaults.standard.bool(forKey: itunesLookupKey) }
+
     static func icon(_ id: String) async -> Answer {
+        guard itunesLookupEnabled else { return .absent }
         let country = (Locale.current.region?.identifier ?? "US").lowercased()
         var unreachable = false
         for store in country == "us" ? ["us"] : [country, "us"] {
